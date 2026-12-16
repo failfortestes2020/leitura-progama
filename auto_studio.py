@@ -2,15 +2,17 @@ import sys
 import hashlib
 from PySide6.QtCore import Qt, QRect, QTimer, QBuffer, QIODevice
 from PySide6.QtWidgets import (QApplication, QPushButton, QSpinBox, QLabel,
-    QHBoxLayout, QDialog, QVBoxLayout, QProgressBar, QMessageBox, QCheckBox)
+    QHBoxLayout, QDialog, QVBoxLayout, QProgressBar, QMessageBox, QCheckBox, QSlider, QDialogButtonBox)
+from PySide6.QtGui import QPainter, QColor, QPen
 from studio import BatchStudio
 from app import Selector
 
 class AutoStudio(BatchStudio):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Book Capture Studio 0.3")
+        self.setWindowTitle("Book Capture Studio 0.4")
         self.region = None
+        self.divider = 0.5
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.limit = QSpinBox()
@@ -46,7 +48,7 @@ class AutoStudio(BatchStudio):
                 rect = self.band.geometry().intersected(self.rect())
                 owner.region = QRect(rect) if rect.width() > 5 and rect.height() > 5 else None
                 self.close()
-                owner.begin(screen)
+                owner.configure_divider(screen, self.snapshot)
             def keyPressEvent(self, event):
                 if event.key() == Qt.Key.Key_Escape:
                     self.close()
@@ -54,6 +56,56 @@ class AutoStudio(BatchStudio):
         self.selector = RegionSelector(screen, lambda _: None)
         self.selector.show()
         self.selector.activateWindow()
+
+    def configure_divider(self, screen, snapshot):
+        if self.region is None or not self.split.isChecked():
+            self.begin(screen)
+            return
+        r = self.region
+        scale = snapshot.devicePixelRatio()
+        crop = snapshot.copy(round(r.x()*scale), round(r.y()*scale),
+                             round(r.width()*scale), round(r.height()*scale))
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Ajustar divisor vertical")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Arraste a linha vermelha ou ajuste o controle abaixo."))
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setRange(5, 95)
+        slider.setValue(round(self.divider*100))
+        class Preview(QLabel):
+            def paintEvent(self, event):
+                super().paintEvent(event)
+                painter = QPainter(self)
+                painter.setPen(QPen(QColor("#ef4444"), 2))
+                x = round(self.width()*slider.value()/100)
+                painter.drawLine(x, 0, x, self.height())
+                painter.end()
+            def mousePressEvent(self, event):
+                self.adjust(event)
+            def mouseMoveEvent(self, event):
+                if event.buttons() & Qt.MouseButton.LeftButton:
+                    self.adjust(event)
+            def adjust(self, event):
+                slider.setValue(round(event.position().x()*100/max(1,self.width())))
+        preview = Preview()
+        crop.setDevicePixelRatio(1)
+        crop = crop.scaled(850, 500, Qt.AspectRatioMode.KeepAspectRatio,
+                           Qt.TransformationMode.SmoothTransformation)
+        preview.setPixmap(crop)
+        preview.setFixedSize(crop.size())
+        layout.addWidget(preview)
+        layout.addWidget(slider)
+        slider.valueChanged.connect(lambda _: preview.update())
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
+                                   QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.divider = slider.value()/100
+            QTimer.singleShot(400, lambda: self.begin(screen))
+        else:
+            self.show()
 
     def begin(self, screen):
         if self.region is None:
@@ -105,7 +157,7 @@ class AutoStudio(BatchStudio):
             return
         parts = [pix]
         if self.split.isChecked():
-            mid = pix.width()//2
+            mid = max(1, min(pix.width()-1, round(pix.width()*self.divider)))
             parts = [pix.copy(0,0,mid,pix.height()), pix.copy(mid,0,pix.width()-mid,pix.height())]
         for part in parts:
             buf = QBuffer()
