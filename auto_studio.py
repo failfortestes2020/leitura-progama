@@ -10,7 +10,7 @@ from app import Selector
 class AutoStudio(BatchStudio):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Book Capture Studio 0.4")
+        self.setWindowTitle("Book Capture Studio 0.4.1")
         self.region = None
         self.divider = 0.5
         self.timer = QTimer(self)
@@ -136,10 +136,10 @@ class AutoStudio(BatchStudio):
         self.panel.move(screen.geometry().topLeft())
         if self.panel.geometry().intersects(self.region.translated(screen.geometry().topLeft())):
             self.panel.move(screen.geometry().bottomRight() - self.panel.rect().bottomRight())
-        if self.panel.geometry().intersects(self.region.translated(screen.geometry().topLeft())):
-            self.panel.close()
-            QMessageBox.warning(self, "Região", "Deixe espaço fora da região para o painel de controle.")
-            return
+        self.hide_panel_for_capture = self.panel.frameGeometry().intersects(
+            self.region.translated(screen.geometry().topLeft()))
+        self.panel.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.capture_pending = False
         self.timer.start(self.interval.value()*1000)
 
     def toggle(self):
@@ -150,8 +150,23 @@ class AutoStudio(BatchStudio):
             self.timer.start(self.interval.value()*1000)
 
     def tick(self):
+        if self.capture_pending:
+            return
+        if self.hide_panel_for_capture:
+            self.capture_pending = True
+            self.panel.hide()
+            QTimer.singleShot(250, self.capture_frame)
+        else:
+            self.capture_frame()
+
+    def capture_frame(self):
+        self.capture_pending = False
+        if not self.timer.isActive():
+            return
         r = self.region
         pix = self.screen.grabWindow(0, r.x(), r.y(), r.width(), r.height())
+        if self.hide_panel_for_capture:
+            self.panel.show()
         if pix.isNull():
             self.panel.close()
             return
